@@ -7,6 +7,8 @@ import {
   deleteExam,
   deleteTeacherAccount,
   getCurrentUser,
+  getEffectiveAttempts,
+  getExamBySlug,
   isCloudConfigured,
   listAllExamsAdmin,
   listAllTeacherAccounts,
@@ -14,6 +16,7 @@ import {
   listMyStudents,
   listRecentViolationsForTeacher,
   listSubmissionsByExam,
+  makeStudentKey,
   publishExam,
   replaceMyStudents,
   signInLocalDemoAs,
@@ -22,6 +25,7 @@ import {
   submitTeacherRegistration,
   toggleExamOpen,
   updateExamSettings,
+  updateStudentAttemptUsed,
   upsertTeacherAccount,
 } from "./storageService.js";
 
@@ -37,6 +41,7 @@ let editingExamMeta = null;
 let currentFilter = "all";
 let myStudents = [];
 let currentScoresCtx = { exam: null, submissions: [] };
+let activeEditAttemptsCtx = null;
 let monitorIntervalId = null;
 let activeEditCtx = null;
 let activeEditSettingsExam = null;
@@ -405,6 +410,20 @@ function wireEvents() {
     }
   });
   $("closeDetailSubBtn").addEventListener("click", () => $("detailSubModal").classList.add("hidden"));
+
+  $("closeEditAttemptsBtn").addEventListener("click", () => $("editAttemptsModal").classList.add("hidden"));
+  $("cancelEditAttemptsBtn").addEventListener("click", () => $("editAttemptsModal").classList.add("hidden"));
+  $("eaResetZeroBtn").addEventListener("click", () => {
+    $("eaUsedInput").value = "0";
+    updateEditAttemptsPreview();
+  });
+  $("eaMinusOneBtn").addEventListener("click", () => {
+    const cur = Math.max(0, Number($("eaUsedInput").value) || 0);
+    $("eaUsedInput").value = String(Math.max(0, cur - 1));
+    updateEditAttemptsPreview();
+  });
+  $("eaUsedInput").addEventListener("input", updateEditAttemptsPreview);
+  $("saveEditAttemptsBtn").addEventListener("click", saveEditedStudentAttempts);
 
   $("closeEditSettingsBtn").addEventListener("click", () => $("editSettingsModal").classList.add("hidden"));
   $("cancelEditSettingsBtn").addEventListener("click", () => $("editSettingsModal").classList.add("hidden"));
@@ -911,7 +930,11 @@ async function openScoresModal(exam) {
 
 async function refreshMonitorData(resetClassDropdown = false) {
   if (!currentScoresCtx.exam) return;
-  const subs = await listSubmissionsByExam(currentScoresCtx.exam.id);
+  const [subs, freshExam] = await Promise.all([
+    listSubmissionsByExam(currentScoresCtx.exam.id),
+    getExamBySlug(currentScoresCtx.exam.slug),
+  ]);
+  if (freshExam) currentScoresCtx.exam = freshExam;
   currentScoresCtx.submissions = subs;
 
   const classSet = new Set();
@@ -944,8 +967,20 @@ function renderMonitorTable() {
   const participated = new Set(subsByClass.map((s) => `${norm(s.ho_ten)}|${norm(s.lop)}|${norm(s.ma_hs)}`));
   const notStarted = rosterByClass.filter((r) => !participated.has(`${norm(r.ho_ten)}|${norm(r.lop)}|${norm(r.ma_hs)}`));
 
+  const maxAttemptsLimit = Number(exam.settings?.maxAttempts) || 0;
   const avg = done.length ? (done.reduce((a, b) => a + Number(b.tong_diem || 0), 0) / done.length).toFixed(2) : "—";
-  $("scoresModalStats").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")} • Điểm TB: ${avg} • Tổng lượt: ${subsByClass.length}`;
+  $("scoresModalStats").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")} • Giới hạn: ${maxAttemptsLimit || "∞"} lần • Điểm TB: ${avg} • Tổng lượt: ${subsByClass.length}`;
+
+  // Tính thứ tự Lần 1, Lần 2, Lần 3... theo thời gian tăng dần & tổng số lần thực tế của từng HS
+  const chronoSubs = [...submissions].sort((a, b) => new Date(a.started_at || 0) - new Date(b.started_at || 0));
+  const totalCountByKey = new Map();
+  const attemptNoBySubId = new Map();
+  for (const s of chronoSubs) {
+    const key = makeStudentKey(s.ho_ten, s.lop, s.ma_hs);
+    const n = (totalCountByKey.get(key) || 0) + 1;
+    totalCountByKey.set(key, n);
+    attemptNoBySubId.set(s.id, n);
+  }
 
   $("monitorSummaryCards").innerHTML = `
     <div class="p-3 rounded-xl bg-amber-50 border border-amber-200"><div class="text-[11px] font-bold text-amber-700">🟡 ĐANG LÀM BÀI</div><div class="text-2xl font-extrabold text-amber-800">${doing.length}</div></div>
@@ -962,10 +997,11 @@ function renderMonitorTable() {
             <td class="px-3 py-2.5 font-bold">${escapeHtml(r.ho_ten)}</td>
             <td class="px-3 py-2.5">${escapeHtml(r.lop)}</td>
             <td class="px-3 py-2.5 font-mono text-xs">${escapeHtml(r.ma_hs)}</td>
+            <td class="px-3 py-2.5 text-xs text-slate-400">0 / ${maxAttemptsLimit || "∞"}</td>
             <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600">⚪ Chưa vào thi</span></td>
             <td colspan="8" class="px-3 py-2.5 text-slate-400 italic text-xs">Chưa bắt đầu làm bài</td>
           </tr>`).join("")
-      : `<tr><td colspan="13" class="px-4 py-10 text-center text-slate-400">${rosterByClass.length ? "Tất cả học sinh trong danh sách đều đã vào thi!" : "Chưa nhập Danh sách HS ở tab '👥 Danh sách HS' nên chưa đối chiếu được ai chưa thi."}</td></tr>`;
+      : `<tr><td colspan="14" class="px-4 py-10 text-center text-slate-400">${rosterByClass.length ? "Tất cả học sinh trong danh sách đều đã vào thi!" : "Chưa nhập Danh sách HS ở tab '👥 Danh sách HS' nên chưa đối chiếu được ai chưa thi."}</td></tr>`;
     return;
   }
 
@@ -974,6 +1010,19 @@ function renderMonitorTable() {
 
   $("scoresTableBody").innerHTML = rowsToShow.length
     ? rowsToShow.map((s, idx) => {
+        const sKey = makeStudentKey(s.ho_ten, s.lop, s.ma_hs);
+        const actualCount = totalCountByKey.get(sKey) || 1;
+        const attemptNo = attemptNoBySubId.get(s.id) || 1;
+        const effectiveUsed = getEffectiveAttempts(exam, actualCount, s.ho_ten, s.lop, s.ma_hs);
+        const isAtLimit = maxAttemptsLimit > 0 && effectiveUsed >= maxAttemptsLimit;
+        const wasReset = effectiveUsed !== actualCount;
+
+        const limitPillCls = isAtLimit
+          ? "bg-rose-100 text-rose-700"
+          : wasReset
+            ? "bg-emerald-100 text-emerald-700"
+            : "bg-slate-100 text-slate-700";
+
         let statusHtml = "";
         if (s.trang_thai === "ĐANG LÀM") {
           const pingSec = s.last_ping_at ? Math.max(0, Math.round((Date.now() - new Date(s.last_ping_at).getTime()) / 1000)) : 0;
@@ -990,6 +1039,14 @@ function renderMonitorTable() {
             <td class="px-3 py-2.5 font-bold">${escapeHtml(s.ho_ten)}</td>
             <td class="px-3 py-2.5">${escapeHtml(s.lop)}</td>
             <td class="px-3 py-2.5 font-mono text-xs">${escapeHtml(s.ma_hs)}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap">
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[11px] font-extrabold">Lần ${attemptNo}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${limitPillCls}" title="Số lượt đang tính giới hạn / Tổng lượt cho phép">${effectiveUsed}/${maxAttemptsLimit || "∞"}</span>
+                <button data-eaidx="${idx}" type="button" title="Sửa số lần làm của HS này (giữ nguyên điểm cũ)" class="edit-attempt-btn px-1.5 py-0.5 rounded border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-700 text-[11px] font-bold">✏ Sửa</button>
+              </div>
+              ${wasReset ? `<div class="text-[10px] text-emerald-700 font-semibold mt-0.5">Lịch sử: ${actualCount} lần (đã chỉnh lượt)</div>` : ""}
+            </td>
             <td class="px-3 py-2.5">${statusHtml}</td>
             <td class="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">${fmtDt(s.started_at)}</td>
             <td class="px-3 py-2.5 text-xs text-slate-600 whitespace-nowrap">${fmtDt(s.submitted_at)}</td>
@@ -1003,7 +1060,18 @@ function renderMonitorTable() {
             </td>
           </tr>`;
       }).join("")
-    : `<tr><td colspan="13" class="px-4 py-10 text-center text-slate-400">Không có dữ liệu phù hợp bộ lọc.</td></tr>`;
+    : `<tr><td colspan="14" class="px-4 py-10 text-center text-slate-400">Không có dữ liệu phù hợp bộ lọc.</td></tr>`;
+
+  $("scoresTableBody").querySelectorAll(".edit-attempt-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sub = rowsToShow[Number(btn.dataset.eaidx)];
+      if (!sub) return;
+      const sKey = makeStudentKey(sub.ho_ten, sub.lop, sub.ma_hs);
+      const actualCount = totalCountByKey.get(sKey) || 1;
+      const effectiveUsed = getEffectiveAttempts(exam, actualCount, sub.ho_ten, sub.lop, sub.ma_hs);
+      openEditAttemptsModal(sub, actualCount, effectiveUsed);
+    });
+  });
 
   $("scoresTableBody").querySelectorAll(".view-sub-detail").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1014,6 +1082,72 @@ function renderMonitorTable() {
       $("detailSubModal").classList.remove("hidden");
     });
   });
+}
+
+function openEditAttemptsModal(student, actualCount, effectiveUsed) {
+  const exam = currentScoresCtx.exam;
+  if (!exam) return;
+  const maxAtt = Number(exam.settings?.maxAttempts) || 0;
+  activeEditAttemptsCtx = { exam, student, actualCount, maxAtt };
+
+  $("eaStudentInfo").innerHTML = `
+    <div class="font-extrabold text-slate-900 text-sm">${escapeHtml(student.ho_ten)}</div>
+    <div class="text-slate-600">Lớp: <b>${escapeHtml(student.lop)}</b> • Mã HS: <b class="font-mono">${escapeHtml(student.ma_hs)}</b></div>
+  `;
+  $("eaHistoryInfo").innerHTML =
+    `Học sinh này hiện có <b>${actualCount} lần làm bài</b> đã lưu điểm trong hệ thống. Toàn bộ điểm các lần cũ (Lần 1${actualCount >= 2 ? ", Lần 2" : ""}${actualCount >= 3 ? "..." : ""}) sẽ <b>được giữ nguyên 100%</b>.`;
+  $("eaUsedInput").value = String(effectiveUsed);
+  $("eaMaxLimitLabel").textContent = maxAtt > 0 ? `/ tối đa ${maxAtt} lần của đề` : "(đề đang không giới hạn số lần)";
+  updateEditAttemptsPreview();
+  $("editAttemptsModal").classList.remove("hidden");
+}
+
+function updateEditAttemptsPreview() {
+  if (!activeEditAttemptsCtx) return;
+  const { actualCount, maxAtt } = activeEditAttemptsCtx;
+  const desired = Math.max(0, Math.floor(Number($("eaUsedInput").value) || 0));
+  const nextNo = actualCount + 1;
+  if (maxAtt > 0) {
+    const remain = Math.max(0, maxAtt - desired);
+    $("eaPreviewNote").innerHTML = remain > 0
+      ? `✅ Sau khi lưu: học sinh được làm thêm <b>${remain} lượt nữa</b> (bài tiếp theo sẽ lưu thành <b>Lần ${nextNo}</b>; điểm từ Lần 1 đến Lần ${actualCount} giữ nguyên).`
+      : `🔒 Sau khi lưu: học sinh đang ở mức <b>${desired}/${maxAtt}</b> nên sẽ tạm bị chặn không làm thêm được (nhập nhỏ hơn ${maxAtt}, VD: <b>0</b> để mở lại).`;
+  } else {
+    $("eaPreviewNote").innerHTML = `✅ Sau khi lưu: số lượt tính giới hạn sẽ là <b>${desired}</b> (bài tiếp theo lưu thành <b>Lần ${nextNo}</b>).`;
+  }
+}
+
+async function saveEditedStudentAttempts() {
+  if (!activeEditAttemptsCtx) return;
+  const { exam, student, actualCount } = activeEditAttemptsCtx;
+  const desired = Math.max(0, Math.floor(Number($("eaUsedInput").value) || 0));
+  const btn = $("saveEditAttemptsBtn");
+  btn.disabled = true;
+  btn.textContent = "⏳ Đang lưu...";
+  try {
+    const updated = await updateStudentAttemptUsed(exam, student, actualCount, desired);
+    if (updated) {
+      currentScoresCtx.exam = { ...exam, settings: updated.settings || exam.settings };
+    } else {
+      const nextSettings = { ...(exam.settings || {}) };
+      const nextOffsets = { ...(nextSettings.attemptOffsets || {}) };
+      const key = makeStudentKey(student.ho_ten, student.lop, student.ma_hs);
+      const off = actualCount - desired;
+      if (off === 0) delete nextOffsets[key];
+      else nextOffsets[key] = off;
+      nextSettings.attemptOffsets = nextOffsets;
+      currentScoresCtx.exam = { ...exam, settings: nextSettings };
+    }
+    $("editAttemptsModal").classList.add("hidden");
+    renderMonitorTable();
+    await refreshExamsList();
+    if (isSuperAdmin) await refreshAdminExamsList();
+  } catch (err) {
+    alert("Lỗi cập nhật số lần làm bài: " + (err.message || err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "💾 Lưu thay đổi";
+  }
 }
 
 async function refreshStudentsList() {

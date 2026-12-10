@@ -1,6 +1,7 @@
 import {
   countStudentAttempts,
   finalizeSubmission,
+  getEffectiveAttempts,
   getExamBySlug,
   heartbeatSubmission,
   listMyStudents,
@@ -209,8 +210,20 @@ async function handleStart() {
   btn.textContent = "Đang kiểm tra...";
 
   try {
+    // Tải lại cấu hình đề mới nhất từ server để áp dụng ngay khi GV vừa mở khóa hoặc reset lượt cho HS
+    const freshExam = await getExamBySlug(exam.slug);
+    if (freshExam) exam = freshExam;
+    const latestSt = exam.settings || {};
+
     if (!isAdmin) {
-      if (st.requireStudentList) {
+      if (!exam.is_open) {
+        alert("⛔ Đề thi này hiện đang bị giáo viên tạm khóa.");
+        btn.disabled = false;
+        btn.textContent = "BẮT ĐẦU LÀM BÀI";
+        return;
+      }
+
+      if (latestSt.requireStudentList) {
         const roster = await listMyStudents(exam.owner_id);
         const matched = roster.some(
           (r) => normStr(r.ho_ten) === normStr(hoTen) && normStr(r.lop) === normStr(lop) && normStr(r.ma_hs) === normStr(maHS)
@@ -223,11 +236,12 @@ async function handleStart() {
         }
       }
 
-      const maxAttempts = Number(st.maxAttempts) || 0;
+      const maxAttempts = Number(latestSt.maxAttempts) || 0;
       if (maxAttempts > 0) {
-        const used = await countStudentAttempts(exam.id, hoTen, lop, maHS);
-        if (used >= maxAttempts) {
-          alert(`Bạn đã làm bài ${used} lần (tối đa ${maxAttempts} lần). Vui lòng liên hệ giáo viên nếu cần làm lại.`);
+        const actualUsed = await countStudentAttempts(exam.id, hoTen, lop, maHS);
+        const effectiveUsed = getEffectiveAttempts(exam, actualUsed, hoTen, lop, maHS);
+        if (effectiveUsed >= maxAttempts) {
+          alert(`Bạn đã dùng hết ${effectiveUsed}/${maxAttempts} lần làm bài${actualUsed !== effectiveUsed ? ` (tổng lịch sử: ${actualUsed} lần)` : ""}. Vui lòng liên hệ giáo viên nếu cần mở thêm lượt.`);
           btn.disabled = false;
           btn.textContent = "BẮT ĐẦU LÀM BÀI";
           return;
@@ -235,7 +249,7 @@ async function handleStart() {
       }
 
       // Kiểm tra lịch thi RIÊNG theo từng lớp (nếu giáo viên có thiết lập)
-      const schedules = Array.isArray(st.classSchedules) ? st.classSchedules : [];
+      const schedules = Array.isArray(latestSt.classSchedules) ? latestSt.classSchedules : [];
       const clsRule = schedules.find((sc) => normStr(sc.lop) === normStr(lop));
       if (clsRule) {
         const now = new Date();

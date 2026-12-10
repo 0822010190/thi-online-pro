@@ -443,8 +443,37 @@ export async function replaceMyStudents(user, rows) {
 }
 
 // ============================================================================
-// SUBMISSIONS (LÀM BÀI, CHẤM ĐIỂM, VI PHẠM, XEM BẢNG ĐIỂM)
+// SUBMISSIONS (LÀM BÀI, CHẤM ĐIỂM, VI PHẠM, XEM BẢNG ĐIỂM, QUẢN LÝ LƯỢT THI)
 // ============================================================================
+export function makeStudentKey(hoTen, lop, maHS) {
+  const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return `${norm(hoTen)}|${norm(lop)}|${norm(maHS)}`;
+}
+
+export function getEffectiveAttempts(exam, actualCount, hoTen, lop, maHS) {
+  const offsets = exam?.settings?.attemptOffsets || {};
+  const key = makeStudentKey(hoTen, lop, maHS);
+  const offset = Number(offsets[key]) || 0;
+  return Math.max(0, Number(actualCount || 0) - offset);
+}
+
+export async function updateStudentAttemptUsed(exam, student, actualCount, desiredUsed) {
+  const cleanUsed = Math.max(0, Math.floor(Number(desiredUsed) || 0));
+  const newOffset = Number(actualCount || 0) - cleanUsed;
+  const nextSettings = { ...(exam.settings || {}) };
+  const nextOffsets = { ...(nextSettings.attemptOffsets || {}) };
+  const key = makeStudentKey(student.ho_ten, student.lop, student.ma_hs);
+  if (newOffset === 0) delete nextOffsets[key];
+  else nextOffsets[key] = newOffset;
+  nextSettings.attemptOffsets = nextOffsets;
+
+  return await updateExamSettings(exam.id, {
+    title: exam.title,
+    teacherName: exam.teacher_name || "",
+    settings: nextSettings,
+  });
+}
+
 export async function countStudentAttempts(examId, hoTen, lop, maHS) {
   const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
   const sb = getClient();
