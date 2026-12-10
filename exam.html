@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bài kiểm tra trắc nghiệm trực tuyến</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['$', '$'], ['\\(', '\\)']],
+        displayMath: [['$$', '$$'], ['\\[', '\\]']],
+        processEscapes: true
+      },
+      svg: { fontCache: 'global' }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+  <script src="./config.js"></script>
+  <style>
+    :root {
+      --primary:#1e88e5; --primary-dark:#1565c0; --accent:#00bfa5;
+      --card-bg:#ffffff; --card-border:#dde4f2; --q-bg:#fffaf0;
+    }
+    body {
+      font-family: "Times New Roman", serif; font-size: 18px;
+      background: radial-gradient(circle at top, #e3f2fd 0, #fafafa 50%, #f0f2f5 100%);
+      margin: 0; padding: 0; color: #222;
+    }
+    #headerBar { position: sticky; top: 0; z-index: 999; }
+    #headerInner { max-width: 960px; margin: 0 auto; padding: 10px 18px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    #titleBox { flex: 1; background: #fff; border-radius: 16px; box-shadow: 0 4px 10px rgba(0,0,0,.15); border: 1px solid #ffcdd2; padding: 8px 18px; text-align: center; }
+    #exam-title-line1 { font-size: 26px; margin: 0; color: #c62828; font-weight: 800; text-transform: uppercase; text-shadow: 0 2px 5px rgba(183,28,28,.3); }
+    #exam-title-line2 { margin-top: 4px; font-size: 18px; color: #0d47a1; font-weight: 700; text-transform: uppercase; }
+    #timerBoxTop { padding: 6px 14px; border-radius: 999px; border: 1px solid #64b5f6; background: #e3f2fd; font-size: 16px; font-weight: 600; color: #1a237e; display: none; white-space: nowrap; }
+    #timer { font-weight: 700; font-size: 18px; color: #d32f2f; }
+    @keyframes blinkTimer { 0%,50%,100% { opacity: 1; } 25%,75% { opacity: .2; } }
+    #timer.timer-danger { color: #b71c1c; font-size: 22px; animation: blinkTimer 1s infinite; }
+
+    .container { max-width: 960px; margin: 20px auto 30px; background: var(--card-bg); border-radius: 16px; padding: 24px 36px 36px; box-shadow: 0 10px 28px rgba(0,0,0,.08); border: 1px solid #e0e6f1; }
+    .sub-title { text-align: center; color: #555; margin-bottom: 18px; font-size: 17px; }
+    .student-info { border: 1px solid #dde4f2; border-radius: 12px; padding: 16px 18px 18px; margin-bottom: 22px; background: linear-gradient(135deg,#f8fbff 0,#fff 50%,#f8fbff 100%); }
+    .student-info h3 { font-size: 20px; margin: 0 0 12px 0; color: #1e3c72; }
+    .info-row { display: flex; flex-wrap: wrap; gap: 12px; }
+    .info-row label { flex: 1; min-width: 220px; font-size: 17px; font-weight: 500; }
+    .info-row input { width: 100%; margin-top: 4px; padding: 9px 10px; font-size: 17px; border-radius: 8px; border: 1px solid #c5d0e6; box-sizing: border-box; font-family: "Times New Roman", serif; }
+    #startBtn { margin-top: 16px; padding: 10px 28px; font-size: 17px; background: var(--accent); color: #fff; border: none; border-radius: 999px; cursor: pointer; font-weight: 700; box-shadow: 0 4px 10px rgba(0,191,165,.28); }
+    #startBtn:disabled { opacity: .6; cursor: default; }
+
+    .section-title { font-size: 21px; margin: 28px 0 14px; padding: 11px 15px; background: linear-gradient(90deg,#e3f2fd,#f5f9ff); border-radius: 12px; border-left: 6px solid var(--primary); color: #0d47a1; font-weight: 700; }
+    .question-card { display: flex; gap: 10px; border-radius: 14px; padding: 12px 16px 14px; margin-bottom: 16px; background: var(--q-bg); border: 1px solid var(--card-border); box-shadow: 0 4px 10px rgba(15,35,80,.04); }
+    .q-left-strip { width: 4px; border-radius: 999px; background: linear-gradient(180deg,#42a5f5,#7e57c2); margin: 4px 0; }
+    .q-main { flex: 1; min-width: 0; }
+    .q-header { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px; }
+    .q-number-pill { padding: 6px 14px; border-radius: 999px; background: #ffebee; border: 2px solid #e53935; color: #b71c1c; font-weight: 800; font-size: 18px; white-space: nowrap; }
+    .q-text { font-size: 21px; line-height: 1.6; flex: 1; min-width: 0; }
+    .q-image { text-align: center; margin: 10px 0 8px; }
+    .q-image img { max-width: 100%; max-height: 280px; border-radius: 8px; border: 1px solid #d2d8ea; background: #f8fafc; }
+
+    .q-choices { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+    .q-choices label { display: flex; align-items: baseline; gap: 10px; box-sizing: border-box; width: 100%; margin-bottom: 6px; font-size: 21px; cursor: pointer; padding: 7px 10px; border-radius: 10px; border: 1px solid transparent; }
+    .q-choices label:hover { background: #eef3ff; border-color: #c5d0f5; }
+    .q-choices.layout-4cols label { width: calc(25% - 10px); }
+    .q-choices.layout-2cols label { width: calc(50% - 10px); }
+    .choice-left { display: inline-flex; align-items: baseline; gap: 6px; flex: 0 0 auto; }
+    .choice-left input { transform: scale(1.15); }
+    .choice-text { flex: 1; line-height: 1.5; word-break: break-word; }
+
+    .ds-table { width: 100%; border-collapse: collapse; font-size: 21px; margin-top: 6px; }
+    .ds-table th, .ds-table td { border: 1px solid #dde4f3; padding: 6px 8px; vertical-align: middle; }
+    .ds-table th { background: #eef3ff; text-align: center; font-weight: 700; color: #283a6a; }
+    .ds-center { text-align: center; }
+    .ds-choice input { transform: scale(1.3); cursor: pointer; }
+
+    .short-answer-input { width: 100%; padding: 8px 10px; font-size: 21px; border-radius: 9px; border: 1px solid #c5d0e6; box-sizing: border-box; background: #fbfcff; font-family: "Times New Roman", serif; }
+    .solution-block { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: #e8f5e9; border: 1px solid #a5d6a7; font-size: 19px; }
+    .solution-title { font-weight: 700; color: #0d47a1; margin-bottom: 6px; text-align: center; }
+    .solution-answer { margin-top: 8px; font-weight: 700; color: #c62828; }
+    .sol-img { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; border-radius: 8px; border: 1px solid #c8e6c9; }
+
+    #submitBtn { display: inline-block; margin-top: 24px; padding: 11px 30px; font-size: 18px; background: var(--primary); color: #fff; border: none; border-radius: 999px; cursor: pointer; font-weight: 700; box-shadow: 0 6px 14px rgba(21,101,192,.35); }
+    #submitBtn:disabled { opacity: .6; cursor: default; }
+    #result { margin-top: 24px; padding: 16px 18px; border-radius: 12px; background: #f4fff3; border: 1px solid #bfe8b8; font-size: 20px; }
+    .total-score { font-size: 26px; font-weight: 800; color: #c0392b; }
+    #loading { text-align: center; font-size: 18px; color: #666; margin-top: 12px; }
+    .mjx-container { font-size: 1.2em !important; }
+    .mjx-container[display="true"] { overflow-x: auto; padding: 6px 0; margin: 8px 0 !important; }
+
+    @media (max-width: 640px) {
+      #headerInner { flex-direction: column; align-items: stretch; }
+      .container { padding: 18px 14px 26px; border-radius: 0; }
+      .q-choices.layout-4cols label, .q-choices.layout-2cols label { width: 100%; }
+      .q-text, .q-choices label, .ds-table { font-size: 19px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="headerBar">
+    <div id="headerInner">
+      <div id="titleBox">
+        <h1 id="exam-title-line1">BÀI KIỂM TRA TRẮC NGHIỆM</h1>
+        <div id="exam-title-line2"></div>
+      </div>
+      <div id="timerBoxTop">
+        <span>Thời gian còn lại: </span><span id="timer">90:00</span>
+      </div>
+    </div>
+  </div>
+
+  <audio id="tickSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+
+  <div class="container">
+    <div id="noticeBox" style="display:none;"></div>
+
+    <div id="studentInfoBox" class="student-info" style="display:none;">
+      <div class="sub-title">Vui lòng điền thông tin đầy đủ, sau đó bấm nút "BẮT ĐẦU LÀM BÀI".</div>
+      <h3>Thông tin học sinh</h3>
+      <div class="info-row">
+        <label>Họ và tên:<input type="text" id="hoTen" placeholder="Nguyễn Văn A" autocomplete="off" /></label>
+        <label>Lớp:<input type="text" id="lop" placeholder="9A5, 8B..." autocomplete="off" /></label>
+        <label>Mã HS:<input type="text" id="maHS" placeholder="VD: 9A5001" autocomplete="off" /></label>
+      </div>
+      <button id="startBtn">BẮT ĐẦU LÀM BÀI</button>
+    </div>
+
+    <div id="loading">Đang tải đề thi, vui lòng chờ...</div>
+
+    <div id="quiz" style="display:none;">
+      <div id="sec1Wrap">
+        <div class="section-title">PHẦN 1. Trắc nghiệm 4 lựa chọn A, B, C, D (mỗi câu 0,25 điểm)</div>
+        <div id="part1"></div>
+      </div>
+      <div id="sec2Wrap">
+        <div class="section-title">PHẦN 2. Trắc nghiệm Đúng/Sai (mỗi ý đúng cộng điểm theo quy định)</div>
+        <div id="part2"></div>
+      </div>
+      <div id="sec3Wrap">
+        <div class="section-title">PHẦN 3. Trả lời ngắn (mỗi câu 0,5 điểm)</div>
+        <div id="part3"></div>
+      </div>
+
+      <button id="submitBtn">Nộp bài</button>
+      <div id="result" style="display:none;"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/examApp.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/thi/:id", "destination": "/exam.html" }
+  ]
+}
