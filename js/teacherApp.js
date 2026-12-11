@@ -383,6 +383,18 @@ function wireEvents() {
     renderClassSchedulesDraft();
   });
 
+  ["cfgScoreP1", "cfgScoreP2", "cfgScoreP3", "cfgScaleTo10"].forEach((id) => {
+    $(id).addEventListener("input", updateScoreConfigPreview);
+    $(id).addEventListener("change", updateScoreConfigPreview);
+  });
+  $("resetScoreDefaultBtn").addEventListener("click", () => {
+    $("cfgScoreP1").value = "0.25";
+    $("cfgScoreP2").value = "1";
+    $("cfgScoreP3").value = "0.5";
+    $("cfgScaleTo10").checked = false;
+    updateScoreConfigPreview();
+  });
+
   // Modals
   $("copyPublishedUrlBtn").addEventListener("click", () => {
     navigator.clipboard.writeText($("publishedUrlInput").value);
@@ -467,6 +479,7 @@ async function handleDocxUpload(file) {
     $("cfgTitle").value = res.title.toUpperCase();
     $("publishExamBtn").disabled = false;
     renderParseSummary();
+    updateScoreConfigPreview();
     $("previewContainer").classList.remove("hidden");
     renderQuestionsPreview();
   } catch (err) {
@@ -708,6 +721,47 @@ function renderClassSchedulesDraft() {
   });
 }
 
+function readScoringFromCreateForm() {
+  const p1 = Number($("cfgScoreP1").value);
+  const p2 = Number($("cfgScoreP2").value);
+  const p3 = Number($("cfgScoreP3").value);
+  return {
+    p1PerQ: Number.isFinite(p1) && p1 >= 0 ? p1 : 0.25,
+    p2PerQ: Number.isFinite(p2) && p2 >= 0 ? p2 : 1.0,
+    p3PerQ: Number.isFinite(p3) && p3 >= 0 ? p3 : 0.5,
+    scaleTo10: Boolean($("cfgScaleTo10").checked),
+  };
+}
+
+function updateScoreConfigPreview() {
+  const box = $("cfgScorePreview");
+  if (!box) return;
+  const sc = readScoringFromCreateForm();
+  if (!parsedExam) {
+    box.innerHTML = sc.scaleTo10
+      ? `Chế độ <b>quy đổi thang 10</b> (tỷ trọng P1=${sc.p1PerQ} • P2=${sc.p2PerQ} • P3=${sc.p3PerQ}).`
+      : `Đơn giá: P1 = <b>${sc.p1PerQ}đ</b> • P2 = <b>${sc.p2PerQ}đ</b> • P3 = <b>${sc.p3PerQ}đ</b>`;
+    return;
+  }
+  const n1 = parsedExam.part1?.length || 0;
+  const n2 = parsedExam.part2?.length || 0;
+  const n3 = parsedExam.part3?.length || 0;
+  const rawMax = Math.round((n1 * sc.p1PerQ + n2 * sc.p2PerQ + n3 * sc.p3PerQ) * 100) / 100;
+  const breakdown = [
+    n1 ? `${n1}×${sc.p1PerQ}` : "",
+    n2 ? `${n2}×${sc.p2PerQ}` : "",
+    n3 ? `${n3}×${sc.p3PerQ}` : "",
+  ].filter(Boolean).join(" + ");
+
+  if (sc.scaleTo10) {
+    box.innerHTML = `<span class="text-emerald-700">✔ Điểm gốc <b>${rawMax.toFixed(2)}</b> (${breakdown}) → <b>Quy đổi tròn thang 10,00 điểm!</b></span>`;
+  } else if (Math.abs(rawMax - 10) > 0.001) {
+    box.innerHTML = `<span class="text-amber-700">Tổng điểm hiện tại: <b>${rawMax.toFixed(2)} điểm</b> (${breakdown}). Tick <b>"Quy đổi về thang 10"</b> hoặc đổi điểm/câu nếu muốn chấm thang 10.</span>`;
+  } else {
+    box.innerHTML = `<span class="text-emerald-700">✔ Tổng điểm chuẩn: <b>10,00 điểm</b> (${breakdown}).</span>`;
+  }
+}
+
 async function handlePublishExam() {
   if (!parsedExam) return;
   const btn = $("publishExamBtn");
@@ -722,6 +776,7 @@ async function handlePublishExam() {
       teacherName: $("cfgTeacher").value.trim(),
       timeLimitMin: Math.max(1, Number($("cfgTimeLimit").value) || 90),
       maxAttempts: Math.max(0, Number($("cfgMaxAttempts").value) || 0),
+      scoring: readScoringFromCreateForm(),
       startTime: $("cfgStartTime").value || "",
       endTime: $("cfgEndTime").value || "",
       classSchedules: validClassSchedules,
@@ -852,6 +907,10 @@ async function refreshExamsList() {
 function openEditExamSettingsModal(exam) {
   activeEditSettingsExam = exam;
   const st = exam.settings || {};
+  const sc = st.scoring || {};
+  const p1 = Number.isFinite(Number(sc.p1PerQ)) ? Number(sc.p1PerQ) : 0.25;
+  const p2 = Number.isFinite(Number(sc.p2PerQ)) ? Number(sc.p2PerQ) : 1.0;
+  const p3 = Number.isFinite(Number(sc.p3PerQ)) ? Number(sc.p3PerQ) : 0.5;
   const schedules = Array.isArray(st.classSchedules) ? st.classSchedules : [];
   const schedText = schedules.map((s) => `${s.lop} | ${s.startTime || ""} | ${s.endTime || ""}`).join("\n");
 
@@ -861,6 +920,15 @@ function openEditExamSettingsModal(exam) {
     <div class="grid grid-cols-2 gap-2">
       <div><label class="text-xs font-bold text-slate-500">Thời gian làm (phút)</label><input id="es_min" type="number" value="${st.timeLimitMin || 90}" class="w-full p-2 border rounded-lg font-bold"/></div>
       <div><label class="text-xs font-bold text-slate-500">Số lần làm (0 = ∞)</label><input id="es_att" type="number" value="${st.maxAttempts ?? 2}" class="w-full p-2 border rounded-lg font-bold"/></div>
+    </div>
+    <div class="bg-indigo-50/60 border border-indigo-200 rounded-xl p-3 space-y-2">
+      <div class="text-xs font-extrabold text-indigo-900">🎯 Thang điểm chấm bài</div>
+      <div class="grid grid-cols-3 gap-2">
+        <div><label class="text-[11px] font-bold text-slate-500">P1 (4PA)/câu</label><input id="es_p1" type="number" step="0.05" min="0" value="${p1}" class="w-full p-1.5 border rounded-lg bg-white text-xs font-bold text-center"/></div>
+        <div><label class="text-[11px] font-bold text-slate-500">P2 (Đ/S)/câu</label><input id="es_p2" type="number" step="0.1" min="0" value="${p2}" class="w-full p-1.5 border rounded-lg bg-white text-xs font-bold text-center"/></div>
+        <div><label class="text-[11px] font-bold text-slate-500">P3 (TLN)/câu</label><input id="es_p3" type="number" step="0.05" min="0" value="${p3}" class="w-full p-1.5 border rounded-lg bg-white text-xs font-bold text-center"/></div>
+      </div>
+      <label class="flex items-center gap-1.5 text-xs font-bold text-indigo-900"><input id="es_scale10" type="checkbox" ${sc.scaleTo10 ? "checked" : ""}/> Tự động quy đổi tổng điểm về thang 10</label>
     </div>
     <div class="grid grid-cols-2 gap-2">
       <div><label class="text-xs font-bold text-slate-500">Giờ bắt đầu (chung)</label><input id="es_start" type="datetime-local" value="${escapeHtml(st.startTime || "")}" class="w-full p-2 border rounded-lg text-xs"/></div>
@@ -890,10 +958,20 @@ async function saveEditedExamSettings() {
     .filter((parts) => parts[0] && (parts[1] || parts[2]))
     .map((parts) => ({ lop: parts[0], startTime: parts[1] || "", endTime: parts[2] || "" }));
 
+  const p1 = Number($("es_p1").value);
+  const p2 = Number($("es_p2").value);
+  const p3 = Number($("es_p3").value);
+
   st.title = title;
   st.teacherName = teacherName;
   st.timeLimitMin = Math.max(1, Number($("es_min").value) || 90);
   st.maxAttempts = Math.max(0, Number($("es_att").value) || 0);
+  st.scoring = {
+    p1PerQ: Number.isFinite(p1) && p1 >= 0 ? p1 : 0.25,
+    p2PerQ: Number.isFinite(p2) && p2 >= 0 ? p2 : 1.0,
+    p3PerQ: Number.isFinite(p3) && p3 >= 0 ? p3 : 0.5,
+    scaleTo10: Boolean($("es_scale10").checked),
+  };
   st.startTime = $("es_start").value || "";
   st.endTime = $("es_end").value || "";
   st.classSchedules = classSchedules;

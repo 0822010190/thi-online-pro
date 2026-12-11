@@ -314,10 +314,32 @@ async function handleStart() {
   }
 }
 
+function getScoringConfig() {
+  const sc = exam?.settings?.scoring || {};
+  const p1 = Number(sc.p1PerQ);
+  const p2 = Number(sc.p2PerQ);
+  const p3 = Number(sc.p3PerQ);
+  return {
+    p1PerQ: Number.isFinite(p1) && p1 >= 0 ? p1 : 0.25,
+    p2PerQ: Number.isFinite(p2) && p2 >= 0 ? p2 : 1.0,
+    p3PerQ: Number.isFinite(p3) && p3 >= 0 ? p3 : 0.5,
+    scaleTo10: Boolean(sc.scaleTo10),
+  };
+}
+
+function fmtPt(v) {
+  return String(Math.round(v * 1000) / 1000).replace(".", ",");
+}
+
 function renderQuiz(doShuffle) {
+  const sc = getScoringConfig();
+  const scaleTag = sc.scaleTo10 ? " — tự quy đổi thang 10" : "";
   $("sec1Wrap").style.display = renderQuestions.part1.length ? "block" : "none";
   $("sec2Wrap").style.display = renderQuestions.part2.length ? "block" : "none";
   $("sec3Wrap").style.display = renderQuestions.part3.length ? "block" : "none";
+  $("sec1Title").textContent = `PHẦN 1. Trắc nghiệm 4 lựa chọn A, B, C, D (mỗi câu ${fmtPt(sc.p1PerQ)} điểm${scaleTag})`;
+  $("sec2Title").textContent = `PHẦN 2. Trắc nghiệm Đúng/Sai (tối đa ${fmtPt(sc.p2PerQ)} điểm/câu${scaleTag})`;
+  $("sec3Title").textContent = `PHẦN 3. Trả lời ngắn (mỗi câu ${fmtPt(sc.p3PerQ)} điểm${scaleTag})`;
 
   // Phần 1
   $("part1").innerHTML = renderQuestions.part1.map((q, idx) => {
@@ -395,6 +417,7 @@ function renderQuiz(doShuffle) {
 }
 
 function gradeLocally() {
+  const sc = getScoringConfig();
   let s1 = 0, s2 = 0, s3 = 0;
   const detailLines = [];
 
@@ -405,7 +428,7 @@ function gradeLocally() {
       const stu = checked ? checked.value : "";
       const cor = (q.answer || "").trim();
       const ok = Boolean(stu && stu === cor);
-      if (ok) s1 += 0.25;
+      if (ok) s1 += sc.p1PerQ;
       detailLines.push(`P1_${idx + 1} [${q.maCau}]: ${stu || "(bỏ trống)"} - ${ok ? "ĐÚNG" : `SAI (Đáp án: ${cor})`}`);
     });
     detailLines.push("");
@@ -413,7 +436,7 @@ function gradeLocally() {
 
   if (renderQuestions.part2.length) {
     detailLines.push("PHẦN 2: Trắc nghiệm Đúng/Sai");
-    const ptsMap = [0, 0.1, 0.25, 0.5, 1.0];
+    const ratioMap = [0, 0.1, 0.25, 0.5, 1.0];
     renderQuestions.part2.forEach((q, idx) => {
       let correctCount = 0;
       const stuPat = [], corPat = [];
@@ -425,7 +448,7 @@ function gradeLocally() {
         stuPat.push(sv || "-");
         corPat.push(cv || "-");
       });
-      s2 += ptsMap[correctCount] || 0;
+      s2 += (ratioMap[correctCount] || 0) * sc.p2PerQ;
       const fullOk = correctCount === 4;
       detailLines.push(`P2_${idx + 1} [${q.maCau}]: ${stuPat.join("")} - ${fullOk ? "ĐÚNG" : `SAI (Đáp án: ${corPat.join("")})`}`);
     });
@@ -445,13 +468,41 @@ function gradeLocally() {
         const a = parseFloat(stuN), b = parseFloat(corN);
         ok = (!Number.isNaN(a) && !Number.isNaN(b)) ? Math.abs(a - b) < 1e-9 : stuN === corN;
       }
-      if (ok) s3 += 0.5;
+      if (ok) s3 += sc.p3PerQ;
       detailLines.push(`P3_${idx + 1} [${q.maCau}]: ${stu || "(bỏ trống)"} - ${ok ? "ĐÚNG" : `SAI (Đáp án: ${cor})`}`);
     });
   }
 
-  const maxTotal = renderQuestions.part1.length * 0.25 + renderQuestions.part2.length * 1 + renderQuestions.part3.length * 0.5;
-  return { p1: s1, p2: s2, p3: s3, total: s1 + s2 + s3, maxTotal: maxTotal || 10, detailText: detailLines.join("\n") };
+  const round2 = (v) => Math.round(v * 100) / 100;
+  const rawTotal = s1 + s2 + s3;
+  const rawMax =
+    renderQuestions.part1.length * sc.p1PerQ +
+    renderQuestions.part2.length * sc.p2PerQ +
+    renderQuestions.part3.length * sc.p3PerQ;
+
+  if (sc.scaleTo10 && rawMax > 0) {
+    const factor = 10 / rawMax;
+    const p1 = round2(s1 * factor);
+    const p2 = round2(s2 * factor);
+    const p3 = round2(s3 * factor);
+    const total = round2(rawTotal * factor);
+    return {
+      p1, p2, p3, total,
+      maxTotal: 10,
+      scaledFrom: { rawTotal: round2(rawTotal), rawMax: round2(rawMax) },
+      detailText: detailLines.join("\n"),
+    };
+  }
+
+  return {
+    p1: round2(s1),
+    p2: round2(s2),
+    p3: round2(s3),
+    total: round2(rawTotal),
+    maxTotal: round2(rawMax) || 10,
+    scaledFrom: null,
+    detailText: detailLines.join("\n"),
+  };
 }
 
 async function handleSubmit(evt, isAutoTimeout) {
@@ -487,7 +538,9 @@ async function handleSubmit(evt, isAutoTimeout) {
     </p>
     <hr style="border:0;border-top:1px solid #ccc;margin:12px 0;" />
     <p>Phần 1: <strong>${graded.p1.toFixed(2)}</strong> &nbsp;•&nbsp; Phần 2: <strong>${graded.p2.toFixed(2)}</strong> &nbsp;•&nbsp; Phần 3: <strong>${graded.p3.toFixed(2)}</strong></p>
-    <p><span class="total-score">Tổng điểm: ${graded.total.toFixed(2)} / ${graded.maxTotal.toFixed(2)}</span></p>
+    <p><span class="total-score">Tổng điểm: ${graded.total.toFixed(2)} / ${graded.maxTotal.toFixed(2)}</span>
+      ${graded.scaledFrom && graded.scaledFrom.rawMax !== 10 ? `<br/><span style="font-size:15px;color:#475569;">(Đã quy đổi từ điểm gốc ${graded.scaledFrom.rawTotal.toFixed(2)} / ${graded.scaledFrom.rawMax.toFixed(2)} về thang 10)</span>` : ""}
+    </p>
   `;
 
   const threshold = (Number(exam.settings?.showSolutionThreshold) || 85) / 100;
